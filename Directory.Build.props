@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <Authors>YaDong</Authors>
+    <Company>YaDong</Company>
+    <Product>Compiler.ExpressionInString</Product>
+    <Copyright>Copyright © YaDong</Copyright>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+</Project>
