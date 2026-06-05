@@ -7,16 +7,19 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <Description>Write LINQ expression lambdas in string parameters with compile-time validation.</Description>
     <PackageId>Compiler.ExpressionInString</PackageId>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <PackageTags>compiler;expression;linq;analyzer;roslyn</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <DevelopmentDependency>false</DevelopmentDependency>
     <IncludeBuildOutput>true</IncludeBuildOutput>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/yadong-wang/Compiler.ExpressionInString</PackageProjectUrl>
   </PropertyGroup>
 
   <ItemGroup>
     <None Include="build\Compiler.ExpressionInString.targets" Pack="true" PackagePath="build\Compiler.ExpressionInString.targets" />
     <None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
   <ItemGroup>
