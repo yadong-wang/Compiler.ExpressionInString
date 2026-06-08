@@ -64,7 +64,14 @@ internal static class ExpressionValidationHelper
             yield break;
         }
 
-        var validationSource = BuildValidationSource(lambdaText, parameterTypes, returnType, out var validationTreePath, out var lambdaStartOffset);
+        var validationSource = BuildValidationSource(
+            lambdaText,
+            parameterTypes,
+            returnType,
+            out var validationTreePath,
+            out var lambdaStartOffset,
+            out var syntheticParameterTypeNames);
+        ExpressionLambdaSignatureParser.TryGetLambdaParameterNames(lambdaText, out var lambdaParameterNames);
         var parseOptions = GetParseOptions(compilation);
         var validationTree = CSharpSyntaxTree.ParseText(
             validationSource,
@@ -79,7 +86,12 @@ internal static class ExpressionValidationHelper
             .Where(static d => d.Severity >= DiagnosticSeverity.Error && d.Id is not "CS1701" and not "CS1702")
             .Where(d => d.Location.SourceTree == validationTree)
             .Where(static d => !d.GetMessage().Contains("__Validation", StringComparison.Ordinal))
-            .Select(d => MapDiagnostic(d, lambdaStartOffset, lambdaText.Length))
+            .Select(d => MapDiagnostic(
+                d,
+                lambdaStartOffset,
+                lambdaText.Length,
+                lambdaParameterNames,
+                syntheticParameterTypeNames))
             .GroupBy(static d => (d.Message, d.SpanInLambda))
             .Select(static g => g.First())
             .ToArray();
@@ -105,9 +117,14 @@ internal static class ExpressionValidationHelper
     /// <summary>
     /// Maps a diagnostic from the synthetic validation tree back into the original lambda text.
     /// </summary>
-    private static ExpressionValidationDiagnostic MapDiagnostic(Diagnostic diagnostic, int lambdaStartOffset, int lambdaLength)
+    private static ExpressionValidationDiagnostic MapDiagnostic(
+        Diagnostic diagnostic,
+        int lambdaStartOffset,
+        int lambdaLength,
+        string[] lambdaParameterNames,
+        IReadOnlyList<string> syntheticParameterTypeNames)
     {
-        var message = diagnostic.GetMessage();
+        var message = RewriteDiagnosticMessage(diagnostic.GetMessage(), lambdaParameterNames, syntheticParameterTypeNames);
         var sourceSpan = diagnostic.Location.SourceSpan;
         var lambdaEndOffset = lambdaStartOffset + lambdaLength;
 
@@ -124,6 +141,37 @@ internal static class ExpressionValidationHelper
     }
 
     /// <summary>
+    /// Replaces synthetic validation type names with the corresponding lambda parameter identifiers.
+    /// </summary>
+    private static string RewriteDiagnosticMessage(
+        string message,
+        string[] lambdaParameterNames,
+        IReadOnlyList<string> syntheticParameterTypeNames)
+    {
+        if (lambdaParameterNames.Length == 0 || syntheticParameterTypeNames.Count == 0)
+            return message;
+
+        var rewritten = message;
+        var count = Math.Min(lambdaParameterNames.Length, syntheticParameterTypeNames.Count);
+        for (var i = 0; i < count; i++)
+        {
+            var parameterName = lambdaParameterNames[i];
+            var syntheticTypeName = syntheticParameterTypeNames[i];
+            if (string.IsNullOrWhiteSpace(parameterName)
+                || string.IsNullOrWhiteSpace(syntheticTypeName)
+                || string.Equals(parameterName, syntheticTypeName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (rewritten.Contains(syntheticTypeName, StringComparison.Ordinal))
+                rewritten = rewritten.Replace(syntheticTypeName, parameterName);
+        }
+
+        return rewritten;
+    }
+
+    /// <summary>
     /// Builds a synthetic C# source file that assigns the lambda to a strongly typed <see cref="Func{TResult}"/> variable.
     /// </summary>
     private static string BuildValidationSource(
@@ -131,7 +179,8 @@ internal static class ExpressionValidationHelper
         ImmutableArray<ITypeSymbol> parameterTypes,
         ITypeSymbol returnType,
         out string treePath,
-        out int lambdaStartOffset)
+        out int lambdaStartOffset,
+        out IReadOnlyList<string> syntheticParameterTypeNames)
     {
         treePath = "Compiler.ExpressionInString.Validation.generated.cs";
         var builder = new StringBuilder();
@@ -146,20 +195,29 @@ internal static class ExpressionValidationHelper
             contextTypes.Add(GetParameterTypeName(parameterTypes[i], i, builder));
 
         var returnTypeName = GetParameterTypeName(returnType, parameterTypes.Length, builder);
-        var genericTypeParameterNames = CollectGenericTypeParameterNames(parameterTypes, returnType);
+        var genericTypeParameters = CollectGenericTypeParameters(parameterTypes, returnType);
 
-        if (genericTypeParameterNames.Count > 0)
+        builder.AppendLine("    internal static class Validator");
+        builder.AppendLine("    {");
+
+        if (genericTypeParameters.Count > 0)
         {
-            builder.Append("    internal static class Validator<")
-                .Append(string.Join(", ", genericTypeParameterNames))
-                .AppendLine(">");
+            builder.Append("        internal static void Validate<");
+            builder.Append(string.Join(", ", genericTypeParameters.Select(static typeParameter => typeParameter.Name)));
+            builder.AppendLine(">()");
+
+            foreach (var typeParameter in genericTypeParameters)
+            {
+                var constraintClause = FormatTypeParameterConstraintClause(typeParameter);
+                if (constraintClause.Length > 0)
+                    builder.Append("        ").AppendLine(constraintClause);
+            }
         }
         else
         {
-            builder.AppendLine("    internal static class Validator");
+            builder.AppendLine("        internal static void Validate()");
         }
-        builder.AppendLine("    {");
-        builder.AppendLine("        internal static void Validate()");
+
         builder.AppendLine("        {");
 
         var funcType = BuildFuncType(contextTypes, returnTypeName);
@@ -171,6 +229,7 @@ internal static class ExpressionValidationHelper
         builder.AppendLine("    }");
         builder.AppendLine("}");
 
+        syntheticParameterTypeNames = contextTypes;
         return builder.ToString();
     }
 
@@ -197,20 +256,59 @@ internal static class ExpressionValidationHelper
     }
 
     /// <summary>
-    /// Collects generic type parameter names that must be declared on the synthetic validator class.
+    /// Collects generic type parameters that must be declared on the synthetic validator method.
     /// </summary>
-    private static List<string> CollectGenericTypeParameterNames(
+    private static List<ITypeParameterSymbol> CollectGenericTypeParameters(
         ImmutableArray<ITypeSymbol> parameterTypes,
         ITypeSymbol returnType)
     {
-        var names = new List<string>();
+        var typeParameters = new List<ITypeParameterSymbol>();
         foreach (var type in parameterTypes.Concat(new[] { returnType }))
         {
-            if (type is ITypeParameterSymbol typeParameter && !names.Contains(typeParameter.Name))
-                names.Add(typeParameter.Name);
+            if (type is ITypeParameterSymbol typeParameter
+                && !typeParameters.Any(existing => SymbolEqualityComparer.Default.Equals(existing, typeParameter)))
+            {
+                typeParameters.Add(typeParameter);
+            }
         }
 
-        return names;
+        return typeParameters;
+    }
+
+    /// <summary>
+    /// Formats a <c>where</c> clause for a generic type parameter, including all declared constraints.
+    /// </summary>
+    private static string FormatTypeParameterConstraintClause(ITypeParameterSymbol typeParameter)
+    {
+        var constraints = new List<string>();
+
+        if (typeParameter.HasReferenceTypeConstraint)
+        {
+            constraints.Add(typeParameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.Annotated
+                ? "class?"
+                : "class");
+        }
+        else if (typeParameter.HasUnmanagedTypeConstraint)
+        {
+            constraints.Add("unmanaged");
+        }
+        else if (typeParameter.HasValueTypeConstraint)
+        {
+            constraints.Add("struct");
+        }
+
+        if (typeParameter.HasNotNullConstraint)
+            constraints.Add("notnull");
+
+        foreach (var constraintType in typeParameter.ConstraintTypes)
+            constraints.Add(constraintType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+
+        if (typeParameter.HasConstructorConstraint)
+            constraints.Add("new()");
+
+        return constraints.Count == 0
+            ? string.Empty
+            : $"where {typeParameter.Name} : {string.Join(", ", constraints)}";
     }
 
     /// <summary>

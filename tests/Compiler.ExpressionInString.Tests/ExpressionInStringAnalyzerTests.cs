@@ -169,6 +169,142 @@ public class ExpressionInStringAnalyzerTests
     }
 
     /// <summary>
+    /// Indexed placeholders on a generic type member should resolve type parameters by position.
+    /// </summary>
+    [Fact]
+    public async Task ValidFieldInitializerWithIndexedFromParameters_DoesNotReportDiagnostic()
+    {
+        var test = Usings + StudentType + """
+
+            public class Repository<TArg1, TArg2>
+            {
+                [ExpressionInString<Student, FromParameter2, FromParameter1, bool>]
+                public string Filter = "(x, arg2, arg1) => x.Id > 0 && x.Name != null";
+            }
+            """;
+
+        await VerifyAnalyzerAsync(test);
+    }
+
+    /// <summary>
+    /// Indexed <see cref="FromParameter2"/> and <see cref="FromParameter1"/> should resolve non-sequential adjacent argument types.
+    /// </summary>
+    [Fact]
+    public async Task ValidMethodExpressionWithIndexedFromParameters_DoesNotReportDiagnostic()
+    {
+        var test = Usings + StudentType + """
+
+            public static class TestClass
+            {
+                public static void Query<TArg1, TArg2>(
+                    [ExpressionInString<Student, FromParameter2, FromParameter1, bool>] string expr,
+                    TArg1 arg1,
+                    TArg2 arg2)
+                {
+                    Query("(x, arg2, arg1) => x.Id == arg2.Id && arg1.Name != null", new { Name = "Alice" }, new { Id = 1 });
+                }
+            }
+            """;
+
+        await VerifyAnalyzerAsync(test);
+    }
+
+    /// <summary>
+    /// <see cref="FromParameter2"/> on a method should resolve the second adjacent argument type.
+    /// </summary>
+    [Fact]
+    public async Task ValidMethodExpressionWithIndexedFromParameter_DoesNotReportDiagnostic()
+    {
+        var test = Usings + StudentType + """
+
+            public static class TestClass
+            {
+                public static void Query<TArg1, TArg2>([ExpressionInString<Student, FromParameter2, bool>] string expr, TArg1 arg1, TArg2 arg2)
+                {
+                    Query("(x, arg) => arg.Name != null", new { Id = 1 }, new { Name = "Alice" });
+                }
+            }
+            """;
+
+        await VerifyAnalyzerAsync(test);
+    }
+
+    /// <summary>
+    /// Anonymous argument types resolved via indexed placeholders should allow member access validation.
+    /// </summary>
+    [Fact]
+    public async Task ValidMethodExpressionWithAnonymousIndexedFromParameters_DoesNotReportDiagnostic()
+    {
+        var test = Usings + StudentType + """
+
+            public static class TestClass
+            {
+                public static void Query<TArg1, TArg2>(
+                    [ExpressionInString<Student, FromParameter1, FromParameter2, bool>] string expr,
+                    TArg1 arg1,
+                    TArg2 arg2)
+                {
+                    Query("(x, arg1, arg2) => x.Id == arg1.Id && x.Name == arg2.Name", new { Id = 1 }, new { Name = "Alice" });
+                }
+            }
+            """;
+
+        await VerifyAnalyzerAsync(test);
+    }
+
+    /// <summary>
+    /// Diagnostic messages should use lambda parameter names instead of synthetic <c>__ContextN</c> type names.
+    /// </summary>
+    [Fact]
+    public async Task InvalidMemberAccess_ReportsDiagnosticUsingLambdaParameterName()
+    {
+        var test = Usings + StudentType + """
+
+            public static class TestClass
+            {
+                public static void Query<TArg1, TArg2>(
+                    [ExpressionInString<Student, FromParameter1, FromParameter2, bool>] string expr,
+                    TArg1 arg1,
+                    TArg2 arg2)
+                {
+                    Query("(x, arg1, arg2) => x.Id == arg1.Name && x.Name == arg2.Name", new { Id = 1 }, new { Name = "Alice" });
+                }
+            }
+            """;
+
+        var expected = new DiagnosticResult(ExpressionInStringAnalyzer.DiagnosticId, DiagnosticSeverity.Error)
+            .WithSpan(15, 47, 15, 52)
+            .WithArguments("“arg1”未包含“Name”的定义，并且找不到可接受第一个“arg1”类型参数的可访问扩展方法“Name”(是否缺少 using 指令或程序集引用?)");
+
+        await VerifyAnalyzerAsync(test, expected);
+    }
+
+    /// <summary>
+    /// Member access that is invalid for the resolved adjacent argument type should report diagnostics.
+    /// </summary>
+    [Fact]
+    public async Task InvalidMethodExpressionWithIndexedFromParameters_ReportsDiagnostic()
+    {
+        var test = Usings + StudentType + """
+
+            public static class TestClass
+            {
+                public static void Query<TArg1>(
+                    [ExpressionInString<Student, FromParameter1, bool>] string expr,
+                    TArg1 arg1)
+                {
+                    Query("(x, arg) => x.Id == arg.Missing", new { Id = 1 });
+                }
+            }
+            """;
+
+        var expected = new DiagnosticResult(ExpressionInStringAnalyzer.DiagnosticId, DiagnosticSeverity.Error)
+            .WithSpan(14, 39, 14, 47);
+
+        await VerifyAnalyzerAsync(test, expected);
+    }
+
+    /// <summary>
     /// A field initializer on a generic type should resolve multiple <see cref="FromParameter"/> placeholders in order.
     /// </summary>
     [Fact]

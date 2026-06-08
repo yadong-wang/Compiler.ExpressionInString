@@ -61,4 +61,39 @@ internal static class ExpressionLambdaSignatureParser
 
         return string.Equals(signature, parameterName, StringComparison.Ordinal) ? 0 : -1;
     }
+
+    /// <summary>
+    /// Parses lambda parameter identifiers from the signature prefix before <c>=&gt;</c>.
+    /// </summary>
+    /// <param name="lambdaText">The decoded lambda text.</param>
+    /// <param name="parameterNames">The parameter identifiers in declaration order.</param>
+    /// <returns><see langword="true"/> when a lambda signature prefix is present.</returns>
+    public static bool TryGetLambdaParameterNames(string lambdaText, out string[] parameterNames)
+    {
+        parameterNames = Array.Empty<string>();
+
+        var arrowIndex = lambdaText.IndexOf("=>", StringComparison.Ordinal);
+        if (arrowIndex < 0)
+            return false;
+
+        var signature = lambdaText.Substring(0, arrowIndex).Trim();
+        if (signature.Length == 0)
+            return false;
+
+        if (string.Equals(signature, "()", StringComparison.Ordinal))
+            return true;
+
+        if (signature.StartsWith("(", StringComparison.Ordinal) && signature.EndsWith(")", StringComparison.Ordinal))
+        {
+            parameterNames = signature.Substring(1, signature.Length - 2)
+                .Split(',')
+                .Select(static part => part.Trim())
+                .Where(static part => part.Length > 0)
+                .ToArray();
+            return true;
+        }
+
+        parameterNames = new[] { signature };
+        return true;
+    }
 }

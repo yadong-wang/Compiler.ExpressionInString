@@ -7,7 +7,7 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <Description>Write LINQ expression lambdas in string parameters with compile-time validation.</Description>
     <PackageId>Compiler.ExpressionInString</PackageId>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <PackageTags>compiler;expression;linq;analyzer;roslyn</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <DevelopmentDependency>false</DevelopmentDependency>

@@ -184,9 +184,11 @@ public string Filter { get; set; } =
 ## 其他说明
 
 - Attribute 中不能使用 `dynamic`，请用 `FromParameter` 占位
-- 在方法参数上，`FromParameter` 表示从**相邻方法参数**推断类型
-- 在字段或属性上，`FromParameter` 表示从**定义该成员的类型泛型参数**按顺序推断类型
-- 未约束的泛型参数上访问成员（如 `arg.Id`）可能在校验期报错，需添加泛型约束或避免访问该成员
+- 在方法参数上，`FromParameter` / `FromParameterN` 从**调用点已绑定的方法形参类型**推断（优先使用构造后方法的 `Parameters[i].Type` 及已推断的泛型实参替换，必要时回退到实参表达式类型）
+- `FromParameter` 按顺序消费第 1、2、3… 个调用点形参；`FromParameterN` 按索引选取第 N 个
+- 非顺序选取示例：`[ExpressionInString<Student, FromParameter2, FromParameter1, bool>]` 表示第 2 个 lambda 参数取自第 2 个形参、第 3 个取自第 1 个
+- 在字段或属性上，`FromParameter` 按顺序从类型泛型参数推断；`FromParameterN` 按索引选取第 N 个类型泛型参数（无调用点形参时的回退语义）
+- 字段/属性上通过 `FromParameter` 推断出的未约束泛型参数访问成员（如 `arg.Id`）会在校验期报错，需添加泛型约束；Analyzer 会将 `where` 约束传播到合成校验代码中
 
 ## 构建与测试
 
